@@ -1,0 +1,165 @@
+# CRICKET KAFKA PROJECT – COMMANDS & WORKFLOW 
+
+--------------------------------------------------------
+KAFKA SETUP & PRE-CHECKS
+--------------------------------------------------------
+
+# Check if ports are free (before starting Kafka)
+netstat -ano | findstr 19092
+netstat -ano | findstr 29092
+netstat -ano | findstr 39092
+
+# Kill conflicting port
+taskkill /F /PID <PID>
+
+# Start Kafka cluster
+docker compose up -d
+
+# Check running containers
+docker ps
+
+
+--------------------------------------------------------
+TOPIC CREATION FOR CRICKET PROJECT
+--------------------------------------------------------
+
+# 1. Create T20 topic
+docker exec -it kafka1 kafka-topics --create \
+  --topic t20_results \
+  --partitions 3 \
+  --replication-factor 3 \
+  --bootstrap-server kafka1:9092
+
+# 2. Create ODI topic
+docker exec -it kafka1 kafka-topics --create \
+  --topic odi_results \
+  --partitions 3 \
+  --replication-factor 3 \
+  --bootstrap-server kafka1:9092
+
+# 3. Create Test Match topic
+docker exec -it kafka1 kafka-topics --create \
+  --topic test_results \
+  --partitions 3 \
+  --replication-factor 3 \
+  --bootstrap-server kafka1:9092
+
+# 4. Create Others topic
+docker exec -it kafka1 kafka-topics --create \
+  --topic others_results \
+  --partitions 3 \
+  --replication-factor 3 \
+  --bootstrap-server kafka1:9092
+
+
+--------------------------------------------------------
+LIST ALL TOPICS
+--------------------------------------------------------
+docker exec -it kafka1 kafka-topics --list --bootstrap-server kafka1:9092
+
+
+--------------------------------------------------------
+PYTHON PRODUCER (CRICKET DATA FETCHING)
+--------------------------------------------------------
+
+# Run producer (fetches data every 2 minutes)
+python producer_cricket.py
+
+# Producer logic summary:
+# - Fetches cricket matches using Cricket API
+# - Filters ONLY completed matches (matchEnded = true)
+# - Classifies matches into 4 Kafka topics:
+#     t20_results
+#     odi_results
+#     test_results
+#     others_results
+# - Publishes JSON events to Kafka
+
+
+--------------------------------------------------------
+PYTHON CONSUMER (MONGO DB WRITER)
+--------------------------------------------------------
+
+# Run consumer
+python consumers.py
+
+# Consumer logic:
+# - Subscribes to 4 topics:
+#     t20_results, odi_results, test_results, others_results
+# - Writes data to MongoDB database: cricket_data
+# - Each topic = separate collection
+# - Creates indexes to avoid duplicates (using match.id)
+# - Adds Kafka metadata:
+#       topic, partition, offset, timestamp
+# - Duplicate records automatically skipped
+
+
+--------------------------------------------------------
+MONGODB CHECK COMMANDS
+--------------------------------------------------------
+
+# Open MongoDB shell
+docker exec -it mongodb mongosh -u admin -p admin
+
+# Select database
+use cricket_data
+
+# List collections
+show collections
+
+# View ODI data
+db.odi_results.find().pretty()
+
+# View T20 data
+db.t20_results.find().pretty()
+
+
+--------------------------------------------------------
+STOPPING PRODUCER & CONSUMER
+--------------------------------------------------------
+
+# Stop consumer / producer (if running in terminal)
+CTRL + C
+
+# Stop Kafka cluster
+docker compose stop
+
+
+--------------------------------------------------------
+CONSUMER OFFSETS TOPIC
+--------------------------------------------------------
+Kafka automatically creates:
+__consumer_offsets
+
+This topic stores:
+- Consumer group progress
+- Last committed offsets
+- Helps consumer resume from where it left
+
+
+--------------------------------------------------------
+OPTIONAL: CHECK TOPIC DESCRIPTION / REBALANCING
+--------------------------------------------------------
+
+# Describe topic (partitions, leaders)
+docker exec -it kafka1 kafka-topics --bootstrap-server kafka1:9092 --describe --topic odi_results
+
+# Stop a Kafka broker
+docker stop kafka2
+
+# Check new leader election
+docker exec -it kafka1 kafka-topics --bootstrap-server kafka1:9092 --describe --topic odi_results
+
+# Start broker again
+docker start kafka2
+
+# Preferred leader election
+docker exec -it kafka1 kafka-leader-election \
+  --bootstrap-server kafka1:9092 \
+  --election-type PREFERRED \
+  --all-topic-partitions
+
+
+--------------------------------------------------------
+END OF FILE
+--------------------------------------------------------
